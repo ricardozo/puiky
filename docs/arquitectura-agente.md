@@ -172,6 +172,11 @@ Lo mismo para Whisper (real/fake) y embeddings (real/fake).
 - **Código:** `app/nlu/provider.py`, `transcriber.py`, `embeddings.py`.
 
 ### 4.8 Orquestación: una ronda de tools + confirmación natural
+
+> ⚠️ **Reemplazado en noviembre 2026 por el bucle agéntico (§4.14).** La ronda
+> única fue la causa de que el agente se quedara a medias («Consulto la lista
+> para mostrártela» y ahí terminaba): en la segunda llamada las herramientas
+> estaban prohibidas. Se conserva la descripción como historia.
 El orquestador hace **una** ronda: pide al modelo qué hacer, ejecuta las tools
 (pueden ser varias — multi-intención), y hace una **segunda llamada sin tools** solo
 para que redacte la confirmación en lenguaje natural con los resultados reales.
@@ -255,6 +260,69 @@ llamadas y el servidor lo reutiliza.
   pool; si la petición hace un 2º commit, la conexión nueva llega **sin el
   `search_path` del inquilino**. Solución: listener `after_begin` que lo reaplica
   en cada transacción (`app/tenancy.py`).
+
+### 4.14 El agente de verdad: bucle, memoria persistente y mapa de funciones (nov-2026)
+Con Claude como modelo, el agente seguía sintiéndose torpe: no era el modelo,
+era la construcción. Tres cambios en `app/nlu/agente.py`:
+
+- **Bucle de varios pasos.** El modelo llama herramientas, ve los resultados y
+  sigue hasta terminar el pedido («agrega X y muéstrame la lista» = agregar →
+  ver lista → responder). Tope: `AGENTE_MAX_PASOS` (8 con Claude, 3 con Qwen).
+  Corta antes si una acción pide confirmación (borrados, gastos grandes). Los
+  bloques nativos de Claude (thinking incluido) se devuelven sin cambios dentro
+  del turno, como exige la API.
+- **Memoria persistente con acciones** (`memoria.py`, tabla `agent_message`).
+  Antes: 8 mensajes de solo texto en RAM del bot → el modelo veía «Agregué
+  estropajo…» sin saber si era cierto, y volvía a contestar preguntas viejas
+  (repetía el saldo en cada mensaje). Ahora se guarda el turno completo (tool
+  calls + resultados) por conversación (`telegram:<chat>`, `whatsapp:<wa_id>`),
+  sobrevive a reinicios y caduca tras `AGENTE_MEMORIA_HORAS` sin actividad.
+  `/nuevo` la borra.
+- **Estado actual en cada mensaje.** Lista de compra en curso, cronómetro,
+  tareas de hoy y recordatorios vencidos van en el mensaje del usuario (no en el
+  system, para no romper el caché). No se guardan en la memoria.
+
+Y un **mapa de funciones** (`catalogo.py`): cada herramienta pertenece a un
+módulo (mercado, finanzas, tareas, proyectos, notas, responsabilidades,
+recordatorios, general) con su descripción, sus reglas de negocio, su pantalla
+de la web y las palabras que lo delatan. De ahí salen el prompt, las
+herramientas de cada perfil y los enlaces (`abrir_pantalla`). Un test exige que
+toda herramienta esté mapeada.
+
+**Dos perfiles sobre el mismo bucle:**
+
+| | Claude (principal) | Qwen (respaldo) |
+|---|---|---|
+| Herramientas | todas | solo las de los módulos del mensaje (palabras clave → módulos del turno anterior → un clasificador LLM corto → todas) |
+| Prompt | describe la app, sus módulos y cómo trabajar | corto, solo reglas y nombres de los módulos elegidos |
+| Pasos | 8 | 3 |
+| Memoria | 10 turnos | 4 turnos |
+| Atajos deterministas | no | sí: agregar/ver/quitar lista, qué me falta, parar cronómetro (sin modelo, al instante) |
+| Parches de §4.10 | solo la corrección de magnitud | todos, más «crear producto» → «agregar a la lista» |
+
+Si Claude falla a mitad de un turno, lo ya ejecutado se conserva y Qwen sigue
+desde ahí. Si la falla es persistente (sin saldo, clave), no se reintenta Claude
+por 5 minutos.
+
+**Cobertura completa de la app.** En la primera prueba real el agente «dio foco»
+cambiando la fecha límite y el estado: el foco y la prioridad eran funciones
+nuevas de la app sin herramienta. Lección: **si el agente no tiene la
+herramienta, improvisa con otra**. Se agregó `dar_foco`/`tareas_en_foco`, la
+edición completa de tareas (prioridad, proyecto, quitar fechas con «ninguna»)
+y, en `tools_extra.py`, lo que la web ya permitía y el agente no: leer una hoja,
+ver el detalle de una tarea, corregir/borrar cualquier movimiento, editar
+cuentas y presupuestos, corregir sesiones de tiempo, consolidado del mes,
+editar recordatorios, productos, cuadernos y portafolios. Lo que no tiene
+nombre propio (movimientos, sesiones) se referencia con una `ref` corta (8
+caracteres del id) que devuelven los listados y `registrar_gasto`. Y una regla
+en el prompt: cambiar solo lo pedido; si no hay herramienta, decirlo. **Al
+agregar una función a la web, agrégale también su herramienta.**
+
+**Medir:** `python -m app.eval_agente [--perfil local] [--solo <escenario>]`
+corre conversaciones reales contra `t_dev` (incluida la que falló el
+4-nov-2026), verifica herramientas, datos y respuesta, y limpia lo que crea.
+Medición del 4-nov-2026 (93 herramientas, 25 pasos): 25/25 con Claude y 25/25 con Qwen; con Claude ≈ US$0,007 por
+mensaje (el caché lee ~12k tokens por llamada).
 
 ---
 

@@ -23,6 +23,9 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("puiky.bot")
+# httpx registra cada URL en INFO, y las de Telegram llevan el token del bot
+# (api.telegram.org/bot<TOKEN>/...): no deben quedar en los logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def main() -> None:
@@ -37,6 +40,7 @@ def main() -> None:
     app = Application.builder().token(settings.telegram_bot_token).build()
     app.add_handler(CommandHandler("start", handlers.start))
     app.add_handler(CommandHandler("vincular", handlers.vincular))
+    app.add_handler(CommandHandler("nuevo", handlers.nuevo))
     app.add_handler(CallbackQueryHandler(handlers.on_callback))
     app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, handlers.voz))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.texto))

@@ -6,6 +6,7 @@ Dos metadatas (ver base.py):
 - `Base` → tablas de dominio, por schema de inquilino.
 """
 
+from app.models.agent_messages import AgentMessage
 from app.models.base import Base, ControlBase
 from app.models.finances import Account, Budget, Category, Transaction
 from app.models.market import (
@@ -33,6 +34,7 @@ __all__ = [
     "TelegramLink",
     # Dominio (por inquilino)
     "Account",
+    "AgentMessage",
     "Budget",
     "Category",
     "ChecklistItem",

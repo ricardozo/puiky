@@ -149,8 +149,17 @@ async def _procesar_mensaje(msg: dict) -> None:
             texto = await _client.transcribe(audio, tenant_user=user_id)
             await wa_client.send_text(wa_id, f"🎙️ {texto}")
 
+        if texto and texto.strip().lower() in ("/nuevo", "nuevo", "empecemos de nuevo"):
+            _HISTORIAL.pop(wa_id, None)
+            await _client.reiniciar(f"whatsapp:{wa_id}", tenant_user=user_id)
+            await wa_client.send_text(wa_id, "🧹 Listo, empecemos de cero. ¿En qué te ayudo?")
+            return
+
         res = await _client.interpret(
-            texto, list(_historial_de(wa_id)), tenant_user=user_id
+            texto,
+            list(_historial_de(wa_id)),
+            tenant_user=user_id,
+            conversacion=f"whatsapp:{wa_id}",
         )
         _recordar(wa_id, texto or "", res.get("respuesta") or "")
         await _responder(wa_id, res)

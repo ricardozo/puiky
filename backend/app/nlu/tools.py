@@ -8,6 +8,7 @@ le devuelven al modelo para que redacte la confirmación.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Callable
@@ -380,12 +381,19 @@ def _crear_tarea(db: Session, a: dict) -> dict:
     project_id = None
     if a.get("proyecto"):
         project_id = _resolver_proyecto(db, a["proyecto"]).id
-    fecha = date.fromisoformat(a["fecha_limite"]) if a.get("fecha_limite") else None
+    fecha = _fecha_o_nada(a.get("fecha_limite"))
     t = task_svc.create_task(
         db,
         TaskCreate(titulo=a["titulo"], project_id=project_id, fecha_limite=fecha),
     )
-    return {"ok": True, "tarea_id": str(t.id), "titulo": t.titulo}
+    extra: dict[str, Any] = {}
+    if a.get("prioridad"):
+        extra["prioridad"] = str(a["prioridad"]).lower()
+    if a.get("foco"):
+        extra["foco_fecha"] = _hoy()
+    if extra:  # prioridad y foco no van en TaskCreate
+        t = task_svc.update_task(db, t.id, TaskUpdate(**extra))
+    return {"ok": True, **_resumen_tarea(t)}
 
 
 def _actualizar_avance_tarea(db: Session, a: dict) -> dict:
@@ -486,7 +494,27 @@ def _resumen_tarea(t: Task) -> dict:
         d["recurrente"] = t.recurrencia
     if t.fecha_limite:
         d["fecha_limite"] = t.fecha_limite.isoformat()
+    if getattr(t, "prioridad", None):
+        d["prioridad"] = t.prioridad
+    if getattr(t, "foco_fecha", None) and t.foco_fecha == _hoy():
+        d["en_foco_hoy"] = True
     return d
+
+
+def _hoy() -> date:
+    from app.timeutils import now_local
+
+    return now_local().date()
+
+
+# Valores que el modelo usa para «quitar» una fecha.
+_SIN_FECHA = {"", "ninguna", "ninguno", "null", "none", "sin fecha", "quitar"}
+
+
+def _fecha_o_nada(v: Any) -> date | None:
+    if v is None or str(v).strip().lower() in _SIN_FECHA:
+        return None
+    return date.fromisoformat(str(v).strip())
 
 
 _FECHAS_TAREA = [
@@ -498,23 +526,66 @@ _FECHAS_TAREA = [
 
 
 def _editar_tarea(db: Session, a: dict) -> dict:
-    """Edita campos de una tarea (por su título): descripción, notas rápidas,
-    estado y fechas. `fecha_limite` es el fin planeado."""
+    """Edita SOLO los campos indicados de una tarea (por su título).
+
+    Fechas en YYYY-MM-DD; «ninguna» quita la fecha. `foco` true/false pone o
+    quita la tarea del foco de hoy (no toca fechas ni estado)."""
     tarea = _resolver_tarea(db, a["tarea"])
     campos: dict[str, Any] = {}
+    if a.get("nuevo_titulo"):
+        campos["titulo"] = a["nuevo_titulo"]
     if a.get("descripcion") is not None:
         campos["descripcion"] = a["descripcion"]
     if a.get("notas") is not None:
         campos["notas"] = a["notas"]
     if a.get("estado"):
         campos["estado"] = TaskEstado(a["estado"])
+    if a.get("prioridad"):
+        p = str(a["prioridad"]).lower()
+        campos["prioridad"] = None if p in ("ninguna", "quitar", "sin prioridad") else p
+    if a.get("recurrencia") is not None:
+        r = str(a["recurrencia"]).strip().lower()
+        campos["recurrencia"] = (
+            None if r in _SIN_FECHA | {"no", "unica", "única"} else a["recurrencia"]
+        )
+    if a.get("proyecto"):
+        campos["project_id"] = _resolver_proyecto(db, a["proyecto"]).id
+    if a.get("foco") is not None:
+        campos["foco_fecha"] = _hoy() if bool(a["foco"]) else None
     for f in _FECHAS_TAREA:
-        if a.get(f):
-            campos[f] = date.fromisoformat(a[f])
+        if a.get(f) is not None:
+            campos[f] = _fecha_o_nada(a[f])
     if not campos:
         raise ValueError("No indicaste qué cambiar de la tarea.")
     t = task_svc.update_task(db, tarea.id, TaskUpdate(**campos))
-    return {"ok": True, **_resumen_tarea(t)}
+    return {"ok": True, "cambiado": sorted(campos), **_resumen_tarea(t)}
+
+
+def _dar_foco(db: Session, a: dict) -> dict:
+    """Pone (o quita) tareas en el foco de HOY. No cambia fechas ni estado."""
+    nombres = a.get("tareas") or ([a["tarea"]] if a.get("tarea") else [])
+    if not nombres:
+        raise ValueError("Falta indicar la tarea.")
+    quitar = bool(a.get("quitar"))
+    hechas, errores = [], []
+    for n in nombres:
+        try:
+            t = _resolver_tarea(db, n)
+        except ValueError as e:
+            errores.append(str(e))
+            continue
+        task_svc.update_task(
+            db, t.id, TaskUpdate(foco_fecha=None if quitar else _hoy())
+        )
+        hechas.append(t.titulo)
+    clave = "quitadas_del_foco" if quitar else "en_foco_hoy"
+    return {"ok": bool(hechas), clave: hechas, **({"errores": errores} if errores else {})}
+
+
+def _tareas_en_foco(db: Session, a: dict) -> dict:
+    hoy = _hoy()
+    tareas = [t for t in task_svc.list_pendientes(db) if t.foco_fecha == hoy]
+    return {"ok": True, "tareas": [_resumen_tarea(t) for t in tareas]}
 
 
 def _eliminar_tarea(db: Session, a: dict) -> dict:
@@ -621,6 +692,7 @@ def _registrar_movimiento(db: Session, a: dict, tipo: TransactionTipo) -> dict:
     db.refresh(cuenta)
     return {
         "ok": True,
+        "ref": str(tx.id)[:8],  # para corregirlo después («no, eran 25 mil»)
         "tipo": tx.tipo,
         "monto": _money(tx.monto),
         "cuenta": cuenta.nombre,
@@ -665,10 +737,13 @@ def _consultar_saldo(db: Session, a: dict) -> dict:
 
 
 def _gastos_del_mes(db: Session, a: dict) -> dict:
-    hoy = date.today()
-    total, por_cat = fin.reporte_mensual(db, hoy.year, hoy.month)
+    hoy = _hoy()
+    anio, mes = int(a.get("anio") or hoy.year), int(a.get("mes") or hoy.month)
+    total, por_cat = fin.reporte_mensual(db, anio, mes)
     return {
         "ok": True,
+        "anio": anio,
+        "mes": mes,
         "total_gastos": _money(total),
         "por_categoria": [
             {"categoria": nombre, "total": _money(tot)} for _, nombre, tot in por_cat
@@ -717,20 +792,23 @@ def _nombre_categoria(db: Session, id_) -> str:
 
 
 def _listar_movimientos(db: Session, a: dict) -> dict:
+    from app.nlu.tools_extra import movimiento_dict
+
     acc_id = _resolver_cuenta(db, a["cuenta"]).id if a.get("cuenta") else None
-    txs = fin.list_transactions(db, account_id=acc_id)[:15]
+    cat_id = _resolver_categoria(db, a["categoria"]).id if a.get("categoria") else None
+    txs = fin.list_transactions(
+        db,
+        account_id=acc_id,
+        tipo=a.get("tipo") or None,
+        category_id=cat_id,
+        desde=_fecha_o_nada(a.get("desde")),
+        hasta=_fecha_o_nada(a.get("hasta")),
+    )
+    limite = int(a.get("limite") or 15)
     return {
         "ok": True,
-        "movimientos": [
-            {
-                "tipo": t.tipo,
-                "monto": _money(t.monto),
-                "cuenta": _nombre_cuenta(db, t.account_id),
-                "categoria": _nombre_categoria(db, t.category_id),
-                "fecha": t.fecha.isoformat(),
-            }
-            for t in txs
-        ],
+        "total_encontrados": len(txs),
+        "movimientos": [movimiento_dict(db, t) for t in txs[:limite]],
     }
 
 
@@ -808,10 +886,15 @@ def _crear_recordatorio(db: Session, a: dict) -> dict:
             recurrencia=a.get("recurrencia"),
         ),
     )
+    from app.timeutils import zona
+
+    # Hora local (Bogotá): si va en UTC, el modelo la repite tal cual y confunde.
+    local = r.disparar_en.astimezone(zona())
     return {
         "ok": True,
         "texto": r.texto,
-        "disparar_en": r.disparar_en.isoformat(),
+        "disparar_en": local.isoformat(timespec="minutes"),
+        "cuando": local.strftime("%Y-%m-%d %H:%M") + " (hora de Colombia)",
         "recurrencia": r.recurrencia,
     }
 
@@ -1078,11 +1161,91 @@ def _iniciar_compra(db: Session, a: dict) -> dict:
     return {"ok": True, "items_en_lista": len(trip.items)}
 
 
+def _nombres_productos(a: dict) -> list[str]:
+    """Acepta `productos` (lista) o `producto` (uno, o varios separados por
+    comas / «y»). Devuelve nombres limpios, sin vacíos."""
+    crudos: list[str] = []
+    if isinstance(a.get("productos"), list):
+        crudos += [str(p) for p in a["productos"]]
+    if a.get("producto"):
+        crudos += re.split(r",|\s+y\s+", str(a["producto"]))
+    return [n.strip(" .") for n in crudos if n and n.strip(" .")]
+
+
+def _items_lista(trip) -> list[dict]:
+    return [
+        {
+            "producto": i.nombre,
+            "comprado": i.comprado,
+            **({"cantidad": float(i.cantidad)} if i.cantidad and float(i.cantidad) != 1 else {}),
+            **({"precio": _money(i.precio)} if i.precio is not None else {}),
+        }
+        for i in sorted(trip.items, key=lambda i: i.orden)
+    ]
+
+
 def _agregar_a_lista(db: Session, a: dict) -> dict:
     trip = market_svc.get_open_trip(db) or market_svc.start_trip(db)
-    nombre = a["producto"]
-    market_svc.add_item(db, trip.id, TripItemCreate(nombre=nombre))
-    return {"ok": True, "agregado": nombre}
+    nombres = _nombres_productos(a)
+    if not nombres:
+        raise ValueError("Falta indicar qué producto agregar.")
+    ya = {i.nombre.strip().lower() for i in trip.items}
+    agregados, repetidos = [], []
+    for nombre in nombres:
+        if nombre.lower() in ya:
+            repetidos.append(nombre)  # no duplicar si ya estaba en la lista
+            continue
+        market_svc.add_item(db, trip.id, TripItemCreate(nombre=nombre))
+        ya.add(nombre.lower())
+        agregados.append(nombre)
+    db.refresh(trip)
+    return {
+        "ok": True,
+        "agregados": agregados,
+        "ya_estaban": repetidos,
+        "total_en_lista": len(trip.items),
+    }
+
+
+def _ver_lista_compra(db: Session, a: dict) -> dict:
+    trip = market_svc.get_open_trip(db)
+    if trip is None:
+        return {"ok": True, "hay_compra_en_curso": False, "items": []}
+    items = _items_lista(trip)
+    return {
+        "ok": True,
+        "hay_compra_en_curso": True,
+        "items": items,
+        "pendientes": sum(1 for i in items if not i["comprado"]),
+        "comprados": sum(1 for i in items if i["comprado"]),
+    }
+
+
+def _quitar_de_lista(db: Session, a: dict) -> dict:
+    trip = market_svc.get_open_trip(db)
+    if trip is None:
+        raise ValueError("No hay una compra en curso.")
+    quitados, no_estaban = [], []
+    for nombre in _nombres_productos(a):
+        item = next(
+            (i for i in trip.items if nombre.lower() in i.nombre.lower()), None
+        )
+        if item is None:
+            no_estaban.append(nombre)
+            continue
+        quitados.append(item.nombre)
+        market_svc.remove_item(db, item.id)
+        db.refresh(trip)
+    return {"ok": True, "quitados": quitados, "no_estaban": no_estaban}
+
+
+def _abrir_pantalla(db: Session, a: dict) -> dict:
+    from app.nlu.catalogo import enlace_pantalla
+
+    url = enlace_pantalla(a.get("pantalla") or "")
+    if url is None:
+        raise ValueError(f"No conozco la pantalla «{a.get('pantalla')}».")
+    return {"ok": True, "pantalla": a["pantalla"], "url": url}
 
 
 def _agregar_sugeridos(db: Session, a: dict) -> dict:
@@ -1295,9 +1458,16 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         "crear_tarea",
-        "Crea una tarea. Opcionalmente asociada a un proyecto y con fecha límite (YYYY-MM-DD).",
+        "Crea una tarea. Opcional: proyecto, fecha límite (YYYY-MM-DD), prioridad "
+        "(alta|media|baja) y foco=true para ponerla en el foco de hoy.",
         _p(
-            {"titulo": _STR, "proyecto": _STR, "fecha_limite": _STR},
+            {
+                "titulo": _STR,
+                "proyecto": _STR,
+                "fecha_limite": _STR,
+                "prioridad": {"type": "string", "enum": ["alta", "media", "baja"]},
+                "foco": {"type": "boolean"},
+            },
             ["titulo"],
         ),
         _crear_tarea,
@@ -1350,16 +1520,26 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         "editar_tarea",
-        "Edita una tarea (por su título): descripción, notas rápidas, estado "
-        "(planeada|en_ejecucion|en_pausa|terminada) y fechas en YYYY-MM-DD "
-        "(fecha_limite = fin planeado; también fecha_inicio_plan, fecha_inicio_real, "
-        "fecha_fin_real).",
+        "Edita una tarea (por su título). Envía SOLO los campos que el usuario "
+        "pidió cambiar. Campos: nuevo_titulo, descripcion, notas, estado, "
+        "prioridad (o «ninguna»), recurrencia, proyecto (mover a otro), foco "
+        "(true/false: foco de hoy) y fechas YYYY-MM-DD (fecha_limite = fin "
+        "planeado; también fecha_inicio_plan, fecha_inicio_real, fecha_fin_real). "
+        "Para QUITAR una fecha envía «ninguna».",
         _p(
             {
                 "tarea": _STR,
+                "nuevo_titulo": _STR,
                 "descripcion": _STR,
                 "notas": _STR,
-                "estado": _STR,
+                "estado": {
+                    "type": "string",
+                    "enum": ["planeada", "en_ejecucion", "en_pausa", "terminada"],
+                },
+                "prioridad": {"type": "string", "enum": ["alta", "media", "baja", "ninguna"]},
+                "recurrencia": _STR,
+                "proyecto": _STR,
+                "foco": {"type": "boolean"},
                 "fecha_limite": _STR,
                 "fecha_inicio_plan": _STR,
                 "fecha_inicio_real": _STR,
@@ -1368,6 +1548,23 @@ TOOLS: list[Tool] = [
             ["tarea"],
         ),
         _editar_tarea,
+    ),
+    Tool(
+        "dar_foco",
+        "Pone una o varias tareas en el FOCO DE HOY (la estrella 🎯 de la app), o "
+        "las quita con quitar=true. Es lo que significa «dale foco», «ponla en "
+        "foco», «foco para hoy». NO cambia fechas ni estado.",
+        _p(
+            {"tareas": {"type": "array", "items": _STR}, "quitar": {"type": "boolean"}},
+            ["tareas"],
+        ),
+        _dar_foco,
+    ),
+    Tool(
+        "tareas_en_foco",
+        "Lista las tareas que están en el foco de hoy.",
+        _p({}, []),
+        _tareas_en_foco,
     ),
     Tool(
         "eliminar_tarea",
@@ -1451,8 +1648,9 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         "gastos_del_mes",
-        "Resumen de los gastos del mes actual, con desglose por categoría.",
-        _p({}, []),
+        "Resumen de los gastos de un mes (el actual por defecto), con desglose "
+        "por categoría.",
+        _p({"anio": {"type": "integer"}, "mes": {"type": "integer"}}, []),
         _gastos_del_mes,
     ),
     Tool(
@@ -1475,8 +1673,20 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         "listar_movimientos",
-        "Lista los movimientos recientes (de una cuenta si se indica).",
-        _p({"cuenta": _STR}, []),
+        "Lista movimientos, los más recientes primero, cada uno con su `ref` (para "
+        "editarlo o borrarlo). Filtros opcionales: cuenta, categoria, tipo "
+        "(gasto|ingreso|transferencia), desde/hasta (YYYY-MM-DD), limite (15).",
+        _p(
+            {
+                "cuenta": _STR,
+                "categoria": _STR,
+                "tipo": {"type": "string", "enum": ["gasto", "ingreso", "transferencia"]},
+                "desde": _STR,
+                "hasta": _STR,
+                "limite": {"type": "integer"},
+            },
+            [],
+        ),
         _listar_movimientos,
     ),
     Tool(
@@ -1635,8 +1845,12 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         "crear_producto_mercado",
-        "Agrega un producto a la lista de mercado. `cadencia_dias`: cada cuántos "
-        "días se compra (opcional). `unidad`: unidad|g|kg|ml|l. `categoria`: opcional.",
+        "Registra un producto NUEVO en el catálogo de productos recurrentes (los "
+        "que el sistema vigila para avisar cuándo reponer). NO es para la lista de "
+        "compra: para «agrega/añade X» usa agregar_a_lista. Úsala solo si piden "
+        "explícitamente crear o registrar un producto en el catálogo. "
+        "`cadencia_dias`: cada cuántos días se compra (opcional). `unidad`: "
+        "unidad|g|kg|ml|l. `categoria`: opcional.",
         _p(
             {"nombre": _STR, "cadencia_dias": _NUM, "unidad": _STR, "categoria": _STR},
             ["nombre"],
@@ -1672,9 +1886,24 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         "agregar_a_lista",
-        "Agrega un producto a la lista de compra en curso (para ir a comprar).",
-        _p({"producto": _STR}, ["producto"]),
+        "Agrega uno o varios productos a la lista de compra en curso (la crea si "
+        "no hay). Pasa todos los productos del mensaje en `productos`. No duplica "
+        "los que ya estaban.",
+        _p({"productos": {"type": "array", "items": _STR}}, ["productos"]),
         _agregar_a_lista,
+    ),
+    Tool(
+        "ver_lista_compra",
+        "Muestra la lista de compra en curso completa: cada producto y si ya está "
+        "comprado. Úsala para «muéstrame la lista», «qué hay en la lista».",
+        _p({}, []),
+        _ver_lista_compra,
+    ),
+    Tool(
+        "quitar_de_lista",
+        "Quita uno o varios productos de la lista de compra en curso.",
+        _p({"productos": {"type": "array", "items": _STR}}, ["productos"]),
+        _quitar_de_lista,
     ),
     Tool(
         "agregar_sugeridos_compra",
@@ -1716,7 +1945,23 @@ TOOLS: list[Tool] = [
         _p({}, []),
         _cancelar_compra,
     ),
+    # --- General ---
+    Tool(
+        "abrir_pantalla",
+        "Da el enlace a una pantalla de la web de Puiky para que el usuario la "
+        "abra. Úsala cuando pida ver algo «en la app/web», o cuando una lista sea "
+        "muy larga para el chat. Pantallas: notas, proyectos, tareas, tiempo, "
+        "finanzas, mercado, responsabilidades, recordatorios.",
+        _p({"pantalla": _STR}, ["pantalla"]),
+        _abrir_pantalla,
+    ),
 ]
+
+# Herramientas que completan la cobertura de la app (leer hoja, ver tarea,
+# corregir movimientos y sesiones de tiempo, editar recordatorios…).
+from app.nlu.tools_extra import EXTRA  # noqa: E402  (usa los helpers de arriba)
+
+TOOLS.extend(EXTRA)
 
 _POR_NOMBRE = {t.name: t for t in TOOLS}
 

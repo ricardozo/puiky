@@ -28,7 +28,7 @@ Servicios Docker (`docker-compose.yml` en dev, `docker-compose.prod.yml` en prod
 - `app/tenancy.py::get_tenant_db` autentica (JWT de la web, o token de servicio + cabecera `X-Tenant-User` con el UUID del usuario, que usan bot y scheduler) y fija el `search_path` al schema del inquilino.
 - **Gotcha crítico**: un `commit()` intermedio pierde el `search_path`. Un listener `after_begin` lo reaplica en cada transacción. No lo quites.
 - Dos cadenas de Alembic: `control_000N` (una vez) y `domain_00NN` (por cada inquilino). `python -m app.migrate_all` aplica ambas a todos.
-- **Las migraciones de dominio deben ser idempotentes** (`ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`): al aprovisionar un inquilino nuevo, el baseline crea las tablas desde los modelos actuales y luego corren todas las migraciones. Última: `domain_0017`.
+- **Las migraciones de dominio deben ser idempotentes** (`ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`): al aprovisionar un inquilino nuevo, el baseline crea las tablas desde los modelos actuales y luego corren todas las migraciones. Última: `domain_0018` (memoria del agente).
 
 ## Módulos funcionales
 
@@ -67,7 +67,8 @@ Productos con cadencia de compra; el sistema **aprende el ciclo** real y estadí
 ## El bot conversacional (NLU)
 
 - Entrada: texto o nota de voz (transcrita con Whisper) por Telegram o WhatsApp. El bot llama a la API con token de servicio.
-- `app/nlu/orchestrator.py::interpret` arma un prompt de sistema con el contexto del usuario (cuentas, categorías, proyectos, productos, responsabilidades), llama a Qwen con **71 herramientas** (`app/nlu/tools.py`), ejecuta las tool calls y redacta la respuesta.
+- **`app/nlu/agente.py::responder`** es la entrada (desde nov-2026): bucle de varios pasos con Claude (Sonnet 5.5) como agente principal y Qwen como respaldo simplificado; memoria persistente por conversación en la tabla `agent_message` (`memoria.py`); mapa de funciones por módulo en `catalogo.py` (toda herramienta nueva debe mapearse ahí o falla un test); atajos deterministas para Qwen en `atajos.py`. Detalle en `arquitectura-agente.md` §4.14. Medir con `python -m app.eval_agente`.
+- `app/nlu/orchestrator.py` conserva las correcciones deterministas que usa el perfil local; `interpret()` ya no lo llama ningún endpoint.
 - `num_ctx` = 12288 (con la API OpenAI-compatible de Ollama el prompt se truncaba en silencio a 4096) y `think: false`.
 - **Guardias deterministas** que corrigen fallos conocidos del modelo, sin depender del prompt:
   - montos pegados y magnitud ("130mil" nunca es 130 millones);

@@ -29,6 +29,7 @@ from app.timeutils import now_local
 _OBJ = re.compile(r"\{(?:[^{}]|\{[^{}]*\})*\}")
 
 _RECUERDAME = re.compile(r"\brecu[eé]rdame\b", re.IGNORECASE)
+_CATALOGO = re.compile(r"cat[aá]logo|producto (nuevo|recurrente)|cada \d+ d[ií]as", re.IGNORECASE)
 
 # El usuario pide una ACCIÓN o una CONSULTA de datos: esos mensajes DEBEN
 # resolverse con tools. Si el modelo responde puro texto, no es de fiar.
@@ -95,6 +96,14 @@ def _corregir_tool_calls(texto: str, calls: list[ToolCall]) -> list[ToolCall]:
     responsabilidad (con fechas alucinadas). Aquí se reencauza sin depender del
     prompt. No se pasa la fecha del modelo: el handler usa 'ahora' por defecto."""
     out: list[ToolCall] = []
+    # «Añade estropajo, añade jabón» → Qwen a veces crea productos en el
+    # catálogo en vez de agregarlos a la lista. Sin mencionar el catálogo, es
+    # la lista (y se juntan en una sola llamada).
+    if not _CATALOGO.search(texto) and calls and all(
+        tc.name == "crear_producto_mercado" for tc in calls
+    ):
+        nombres = [tc.arguments.get("nombre") for tc in calls if tc.arguments.get("nombre")]
+        return [ToolCall(name="agregar_a_lista", arguments={"productos": nombres})]
     for tc in calls:
         if tc.name == "crear_responsabilidad" and _RECUERDAME.search(texto):
             args: dict = {"texto": tc.arguments.get("nombre") or texto}
@@ -157,6 +166,10 @@ class Accion:
 class InterpretResult:
     respuesta: str
     acciones: list[Accion] = field(default_factory=list)
+    # Enlaces a pantallas de la web que el agente quiere mostrarle al usuario.
+    pantallas: list[str] = field(default_factory=list)
+    # Quién atendió el mensaje: «claude», «local» o «atajo».
+    proveedor: str = ""
 
 
 def _system_prompt(db: Session) -> str:

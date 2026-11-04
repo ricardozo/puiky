@@ -14,6 +14,9 @@ class InterpretRequest(BaseModel):
     texto: str = Field(min_length=1)
     # Turnos previos de la conversación (memoria), del más viejo al más nuevo.
     historial: list[Mensaje] = []
+    # Conversación persistente («telegram:<chat>», «whatsapp:<wa_id>», «web:…»).
+    # Si viene, la memoria la lleva el servidor y `historial` se ignora.
+    conversacion: str | None = Field(default=None, max_length=120)
 
 
 class AccionOut(BaseModel):
@@ -25,6 +28,12 @@ class AccionOut(BaseModel):
 class InterpretResponse(BaseModel):
     respuesta: str
     acciones: list[AccionOut] = []
+    pantallas: list[str] = []  # enlaces a la web que el agente sugiere abrir
+    proveedor: str = ""  # claude | local | atajo
+
+
+class ReiniciarRequest(BaseModel):
+    conversacion: str = Field(min_length=1, max_length=120)
 
 
 class TranscribeResponse(BaseModel):

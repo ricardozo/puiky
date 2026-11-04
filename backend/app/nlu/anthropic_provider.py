@@ -76,6 +76,11 @@ def _mensajes_a_anthropic(messages: list[dict]) -> tuple[str, list[dict]]:
             if m.get("content"):
                 _agregar("user", [{"type": "text", "text": m["content"]}])
         elif rol == "assistant":
+            if m.get("raw"):
+                # Bloques nativos de Claude del turno en curso (incluido el
+                # thinking): se devuelven tal cual, como exige la API.
+                _agregar("assistant", list(m["raw"]))
+                continue
             bloques: list[dict] = []
             if m.get("content"):
                 bloques.append({"type": "text", "text": m["content"]})
@@ -98,10 +103,33 @@ def _mensajes_a_anthropic(messages: list[dict]) -> tuple[str, list[dict]]:
                         "type": "tool_result",
                         "tool_use_id": m["tool_call_id"],
                         "content": m.get("content") or "",
+                        **({"is_error": True} if m.get("is_error") else {}),
                     }
                 ],
             )
     return "\n\n".join(system_parts), out
+
+
+def _cachear_ultimo(msgs: list[dict], ttl: str) -> list[dict]:
+    """Punto de caché en el último bloque: en el bucle del agente, cada vuelta
+    reutiliza todo lo anterior (historial + resultados) en vez de pagarlo."""
+    if not msgs or not msgs[-1]["content"]:
+        return msgs
+    ultimo = dict(msgs[-1])
+    bloques = list(ultimo["content"])
+    if bloques[-1].get("type") in ("text", "tool_result"):
+        bloques[-1] = {**bloques[-1], "cache_control": {"type": "ephemeral", "ttl": ttl}}
+    ultimo["content"] = bloques
+    return msgs[:-1] + [ultimo]
+
+
+def _bloque_a_dict(b: Any) -> dict:
+    """Bloque de respuesta del SDK → dict reenviable a la API."""
+    if isinstance(b, dict):
+        return b
+    if hasattr(b, "model_dump"):
+        return b.model_dump(exclude_none=True)
+    return dict(vars(b))
 
 
 class AnthropicLLMProvider:
@@ -151,7 +179,7 @@ class AnthropicLLMProvider:
                     "cache_control": {"type": "ephemeral", "ttl": self._ttl},
                 }
             ],
-            "messages": msgs,
+            "messages": _cachear_ultimo(msgs, self._ttl),
             "tools": _tools_a_anthropic(tools, self._ttl),
             # Sonnet 5.5: sin razonamiento largo (rápido y barato; la tarea es
             # elegir tools). `between_tools` no admite otros campos y exige
@@ -177,13 +205,23 @@ class AnthropicLLMProvider:
 
         texto: list[str] = []
         calls: list[ToolCall] = []
+        raw: list[dict] = []
         for b in resp.content:
             if b.type == "text":
                 texto.append(b.text)
             elif b.type == "tool_use":
-                calls.append(ToolCall(name=b.name, arguments=dict(b.input or {})))
+                calls.append(
+                    ToolCall(
+                        name=b.name,
+                        arguments=dict(b.input or {}),
+                        id=getattr(b, "id", None),
+                    )
+                )
+            raw.append(_bloque_a_dict(b))
         contenido = "".join(texto).strip() or None
-        return LLMResponse(content=contenido, tool_calls=calls)
+        return LLMResponse(
+            content=contenido, tool_calls=calls, raw=raw, proveedor="claude"
+        )
 
     def _registrar_uso(self, resp: Any, segundos: float) -> None:
         u = resp.usage

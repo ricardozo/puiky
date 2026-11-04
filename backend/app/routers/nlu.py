@@ -8,12 +8,13 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
 from app.tenancy import get_tenant_db as get_db
-from app.nlu.orchestrator import interpret
+from app.nlu.agente import reiniciar, responder
 from app.nlu.transcriber import get_transcriber
 from app.schemas.nlu import (
     AccionOut,
     InterpretRequest,
     InterpretResponse,
+    ReiniciarRequest,
     TranscribeResponse,
     VoiceResponse,
 )
@@ -21,23 +22,39 @@ from app.schemas.nlu import (
 router = APIRouter(prefix="/nlu", tags=["nlu"])
 
 
-def _a_response(resultado) -> tuple[str, list[AccionOut]]:
+def _a_response(resultado) -> dict:
     acciones = [
         AccionOut(tool=a.tool, argumentos=a.argumentos, resultado=a.resultado)
         for a in resultado.acciones
     ]
-    return resultado.respuesta, acciones
+    return {
+        "respuesta": resultado.respuesta,
+        "acciones": acciones,
+        "pantallas": resultado.pantallas,
+        "proveedor": resultado.proveedor,
+    }
 
 
 @router.post("/interpret", response_model=InterpretResponse)
 def interpretar(
     data: InterpretRequest, db: Session = Depends(get_db)
 ) -> InterpretResponse:
-    """Interpreta texto en lenguaje natural y ejecuta las acciones."""
-    respuesta, acciones = _a_response(
-        interpret(db, data.texto, historial=data.historial)
+    """Atiende un mensaje en lenguaje natural: el agente actúa y responde."""
+    return InterpretResponse(
+        **_a_response(
+            responder(
+                db, data.texto, conversacion=data.conversacion, historial=data.historial
+            )
+        )
     )
-    return InterpretResponse(respuesta=respuesta, acciones=acciones)
+
+
+@router.post("/reiniciar", status_code=204)
+def reiniciar_conversacion(
+    data: ReiniciarRequest, db: Session = Depends(get_db)
+) -> None:
+    """Olvida la memoria de una conversación (empezar «en limpio»)."""
+    reiniciar(db, data.conversacion)
 
 
 @router.post("/transcribe", response_model=TranscribeResponse)
@@ -54,5 +71,4 @@ async def voz(
     """Audio → transcripción → interpretación con acciones (flujo del bot)."""
     audio = await file.read()
     texto = get_transcriber().transcribe(audio)
-    respuesta, acciones = _a_response(interpret(db, texto))
-    return VoiceResponse(texto=texto, respuesta=respuesta, acciones=acciones)
+    return VoiceResponse(texto=texto, **_a_response(responder(db, texto)))

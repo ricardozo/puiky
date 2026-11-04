@@ -86,6 +86,16 @@ async def vincular(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
 
 
+async def nuevo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/nuevo: el agente olvida la conversación y empieza en limpio."""
+    user_id = await _resolver_o_bloquear(update)
+    if user_id is None:
+        return
+    context.chat_data["historial"] = []
+    await _client.reiniciar(_conversacion(update), tenant_user=user_id)
+    await update.message.reply_text("🧹 Listo, empecemos de cero. ¿En qué te ayudo?")
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _resolver_o_bloquear(update) is None:
         return
@@ -168,9 +178,19 @@ def _recordar(context, entrada: str, respuesta: str) -> None:
     context.chat_data["historial"] = hist[-_MAX_HISTORIAL:]
 
 
+def _conversacion(update: Update) -> str:
+    """Clave de la memoria del agente para este chat (la guarda el servidor)."""
+    return f"telegram:{update.effective_chat.id}"
+
+
 async def _procesar(update: Update, context, entrada: str, user_id: str) -> None:
     """Interpreta `entrada` en el contexto del usuario y responde."""
-    res = await _client.interpret(entrada, _historial(context), tenant_user=user_id)
+    res = await _client.interpret(
+        entrada,
+        _historial(context),
+        tenant_user=user_id,
+        conversacion=_conversacion(update),
+    )
     _recordar(context, entrada, res.get("respuesta") or "")
     await _responder_interpretacion(update, context, res)
 

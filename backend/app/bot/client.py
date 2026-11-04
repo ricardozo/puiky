@@ -42,16 +42,33 @@ class PuikyClient:
         return h
 
     async def interpret(
-        self, texto: str, historial: list | None = None, tenant_user: str | None = None
+        self,
+        texto: str,
+        historial: list | None = None,
+        tenant_user: str | None = None,
+        conversacion: str | None = None,
     ) -> dict:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
             r = await c.post(
                 f"{self._base}/nlu/interpret",
-                json={"texto": texto, "historial": historial or []},
+                json={
+                    "texto": texto,
+                    "historial": historial or [],
+                    "conversacion": conversacion,
+                },
                 headers=self._hdr(tenant_user),
             )
             r.raise_for_status()
             return r.json()
+
+    async def reiniciar(self, conversacion: str, tenant_user: str | None = None) -> None:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
+            r = await c.post(
+                f"{self._base}/nlu/reiniciar",
+                json={"conversacion": conversacion},
+                headers=self._hdr(tenant_user),
+            )
+            r.raise_for_status()
 
     async def transcribe(
         self, audio: bytes, filename: str = "voz.ogg", tenant_user: str | None = None

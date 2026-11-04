@@ -60,6 +60,20 @@ class Settings(BaseSettings):
     anthropic_price_cache_read: float = 0.2
     anthropic_price_cache_write: float = 2.5
 
+    # --- Agente conversacional ---
+    # Pasos máximos (rondas de herramientas) por mensaje. Claude encadena bien
+    # varias rondas; el modelo local se limita a pocas para no divagar.
+    agente_max_pasos: int = 8
+    agente_max_pasos_local: int = 3
+    # Memoria: turnos previos que se le pasan al modelo, y cuánto dura una
+    # conversación sin actividad antes de empezar «en limpio».
+    agente_turnos_memoria: int = 10
+    agente_turnos_memoria_local: int = 4
+    agente_memoria_horas: int = 6
+    # URL pública de la web (para los enlaces a pantallas que da el agente).
+    # Vacía = se usa el primer origen de CORS_ORIGINS (el dominio de la instancia).
+    web_base_url: str = ""
+
     # --- Transcripción (Whisper) ---
     # "real" (faster-whisper) o "fake" (texto fijo, para probar el flujo).
     whisper_backend: str = "fake"

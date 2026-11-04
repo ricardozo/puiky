@@ -24,6 +24,8 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("puiky.scheduler")
+# Las URLs de Telegram llevan el token del bot: httpx no debe registrarlas.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _tenants_con_chats(ctrl: Session) -> list[tuple[str, set[int]]]:

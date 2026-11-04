@@ -22,12 +22,34 @@ from app.config import get_settings
 class ToolCall:
     name: str
     arguments: dict[str, Any]
+    # Id que asignó el proveedor (Claude); None si no asigna (Ollama).
+    id: str | None = None
 
 
 @dataclass
 class LLMResponse:
     content: str | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
+    # Contenido nativo del proveedor (bloques de Claude, incluidos los de
+    # thinking), para devolverlo SIN CAMBIOS en la siguiente vuelta del bucle.
+    raw: list[dict] | None = None
+    # Quién respondió («claude» / «local» / «fake»), para el log y los tests.
+    proveedor: str = ""
+
+
+def mensajes_para_ollama(messages: list[dict]) -> list[dict]:
+    """Deja solo lo que entiende la API nativa de Ollama (sin bloques nativos
+    de Claude ni ids de tool calls)."""
+    out: list[dict] = []
+    for m in messages:
+        n: dict[str, Any] = {"role": m["role"], "content": m.get("content") or ""}
+        if m.get("tool_calls"):
+            n["tool_calls"] = [
+                {"function": {"name": c["function"]["name"], "arguments": c["function"].get("arguments") or {}}}
+                for c in m["tool_calls"]
+            ]
+        out.append(n)
+    return out
 
 
 class LLMProvider(Protocol):
@@ -71,7 +93,7 @@ class RealLLMProvider:
     def chat(self, messages: list[dict], tools: list[dict]) -> LLMResponse:
         payload: dict[str, Any] = {
             "model": self._model,
-            "messages": messages,
+            "messages": mensajes_para_ollama(messages),
             "stream": False,
             "options": {"temperature": 0, "num_ctx": self._num_ctx},
         }
@@ -95,7 +117,7 @@ class RealLLMProvider:
         content = msg.get("content") or None
         if content:
             content = _THINK_RE.sub("", content).strip()
-        return LLMResponse(content=content, tool_calls=calls)
+        return LLMResponse(content=content, tool_calls=calls, proveedor="local")
 
 
 # --- Backend fake: intérprete determinista ---
@@ -190,6 +212,43 @@ class FakeLLMProvider:
             return ToolCall("crear_hoja", {"contenido": texto})
 
         return None
+
+
+@lru_cache
+def get_proveedores() -> tuple[LLMProvider | None, LLMProvider | None]:
+    """(principal, local) para el agente.
+
+    - principal: Claude (agente completo). None si no está configurado.
+    - local: Qwen vía Ollama (agente simple), o el fake en desarrollo. Es el
+      respaldo cuando Claude no responde. None si se desactivó el respaldo."""
+    s = get_settings()
+    if s.llm_backend == "fake":
+        return None, FakeLLMProvider()
+    local = RealLLMProvider(
+        s.llm_base_url,
+        s.llm_model,
+        s.llm_api_key,
+        no_think=s.llm_no_think,
+        num_ctx=s.llm_num_ctx,
+    )
+    if s.llm_backend != "anthropic":
+        return None, local
+    from app.nlu.anthropic_provider import AnthropicLLMProvider
+
+    claude = AnthropicLLMProvider(
+        s.anthropic_api_key,
+        s.anthropic_model,
+        effort=s.anthropic_effort,
+        max_tokens=s.anthropic_max_tokens,
+        cache_ttl=s.anthropic_cache_ttl,
+        precios={
+            "input": s.anthropic_price_input,
+            "output": s.anthropic_price_output,
+            "cache_read": s.anthropic_price_cache_read,
+            "cache_write": s.anthropic_price_cache_write,
+        },
+    )
+    return claude, (local if s.llm_fallback_local else None)
 
 
 @lru_cache
