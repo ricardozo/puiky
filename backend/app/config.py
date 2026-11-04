@@ -42,6 +42,24 @@ class Settings(BaseSettings):
     # nuestro prompt (~7k tokens con todas las tools) y degrada al modelo.
     llm_num_ctx: int = 12288
 
+    # --- Claude (API de Anthropic) ---
+    # Se activa con LLM_BACKEND=anthropic. Qwen (llm_base_url/llm_model) queda como
+    # respaldo automático si Claude falla o se acaba el saldo (llm_fallback_local).
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+    # Esfuerzo del modelo: low | medium | high (con thinking apagado, máx. high).
+    anthropic_effort: str = "medium"
+    anthropic_max_tokens: int = 2048
+    # Vida del caché de prompt: "5m" (más barato de escribir) o "1h".
+    anthropic_cache_ttl: str = "5m"
+    llm_fallback_local: bool = True
+    # Precios USD por millón de tokens, solo para estimar el costo en el log
+    # (Sonnet 5.5: entrada 2, salida 10, caché leída 0.2, caché escrita 5m = 1.25x).
+    anthropic_price_input: float = 2.0
+    anthropic_price_output: float = 10.0
+    anthropic_price_cache_read: float = 0.2
+    anthropic_price_cache_write: float = 2.5
+
     # --- Transcripción (Whisper) ---
     # "real" (faster-whisper) o "fake" (texto fijo, para probar el flujo).
     whisper_backend: str = "fake"
