@@ -19,6 +19,14 @@ from typing import Any
 from app.nlu.provider import LLMProvider, LLMResponse, ToolCall
 
 log = logging.getLogger("puiky.llm")
+# uvicorn solo muestra WARNING+ de los loggers propios: sin handler propio, las
+# líneas LLM_USAGE (INFO) se perdían y no se podía medir el gasto.
+if not log.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(asctime)s %(name)s %(message)s"))
+    log.addHandler(_h)
+    log.setLevel(logging.INFO)
+    log.propagate = False
 
 
 class LLMUnavailable(Exception):
