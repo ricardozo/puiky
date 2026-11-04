@@ -195,7 +195,8 @@ class FakeLLMProvider:
 @lru_cache
 def get_llm_provider() -> LLMProvider:
     s = get_settings()
-    if s.llm_backend == "real":
+
+    def _local() -> RealLLMProvider:
         return RealLLMProvider(
             s.llm_base_url,
             s.llm_model,
@@ -203,4 +204,24 @@ def get_llm_provider() -> LLMProvider:
             no_think=s.llm_no_think,
             num_ctx=s.llm_num_ctx,
         )
+
+    if s.llm_backend == "real":
+        return _local()
+    if s.llm_backend == "anthropic":
+        from app.nlu.anthropic_provider import AnthropicLLMProvider, FallbackLLMProvider
+
+        claude = AnthropicLLMProvider(
+            s.anthropic_api_key,
+            s.anthropic_model,
+            effort=s.anthropic_effort,
+            max_tokens=s.anthropic_max_tokens,
+            cache_ttl=s.anthropic_cache_ttl,
+            precios={
+                "input": s.anthropic_price_input,
+                "output": s.anthropic_price_output,
+                "cache_read": s.anthropic_price_cache_read,
+                "cache_write": s.anthropic_price_cache_write,
+            },
+        )
+        return FallbackLLMProvider(claude, _local()) if s.llm_fallback_local else claude
     return FakeLLMProvider()
