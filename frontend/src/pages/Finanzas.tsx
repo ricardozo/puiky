@@ -233,6 +233,8 @@ const etiquetaMes = (d: Date) => `${MESES[d.getMonth()]} ${d.getFullYear()}`
 
 const verde = 'text-[color:var(--c-green)]'
 const rojo = 'text-[color:var(--c-danger)]'
+// Saldo positivo en verde, negativo en rojo, cero en el color normal del texto.
+const colorSaldo = (n: number) => (n > 0 ? verde : n < 0 ? rojo : 'text-ink')
 
 export default function Finanzas() {
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -394,7 +396,7 @@ function Cuentas({
       <div className="flex items-baseline justify-between">
         <h3 className="eyebrow">Cuentas</h3>
         <span className="text-sm text-muted">
-          Total: <span className="text-ink font-medium">${fmtMoney(total)}</span>
+          Total: <span className={`font-medium ${colorSaldo(total)}`}>${fmtMoney(total)}</span>
         </span>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -405,7 +407,7 @@ function Cuentas({
             className="group card relative cursor-pointer text-left p-4 hover:border-teal transition"
           >
             <div className="text-sm text-muted">{a.nombre}</div>
-            <div className="text-lg font-semibold">${fmtMoney(a.saldo)}</div>
+            <div className={`text-lg font-semibold ${colorSaldo(Number(a.saldo))}`}>${fmtMoney(a.saldo)}</div>
             <div className="text-xs text-faint mt-1">{a.tipo} · ver movimientos →</div>
             <button
               onClick={async (e) => {
