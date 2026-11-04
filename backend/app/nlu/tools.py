@@ -88,6 +88,10 @@ def _resolver(db: Session, modelo, columna, ref: str, etiqueta: str):
     if not filas:
         raise ValueError(f"No encontré {etiqueta} que coincida con «{ref}».")
     if len(filas) > 1:
+        # «Bancolombia» vs «Deuda Bancolombia»: el nombre exacto gana.
+        exactas = [f for f in filas if (getattr(f, columna.key) or "").strip().lower() == ref.lower()]
+        if len(exactas) == 1:
+            return exactas[0]
         nombres = ", ".join(getattr(f, columna.key) for f in filas[:5])
         raise ValueError(f"«{ref}» es ambiguo; coinciden: {nombres}.")
     return filas[0]
@@ -170,6 +174,9 @@ def _resolver_hoja(db: Session, ref: str) -> Note | None:
     if len(filas) == 1:
         return filas[0]
     if len(filas) > 1:
+        exactas = [f for f in filas if (f.titulo or "").strip().lower() == ref.lower()]
+        if len(exactas) == 1:
+            return exactas[0]
         titulos = ", ".join(f.titulo for f in filas[:5] if f.titulo)
         raise ValueError(f"«{ref}» coincide con varias hojas: {titulos}.")
     return None

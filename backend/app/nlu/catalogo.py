@@ -108,7 +108,9 @@ MODULOS: tuple[Modulo, ...] = (
             "categoría de la lista (mapea «súper», «agua y leche» → la más "
             "parecida; si ninguna aplica, «Otros»). Usa las cuentas sin preguntar "
             "si el nombre coincide. Para corregir o borrar un movimiento que no es el "
-            "último, primero listar_movimientos (con filtros) para obtener su ref."
+            "último, primero listar_movimientos (con filtros) para obtener su ref. "
+            "«Era de/desde otra cuenta», «era otra categoría» u otro monto → "
+            "editar_movimiento (nunca borrar y volver a crear)."
         ),
         palabras=(
             r"gast[eéoa]|pagu[eé]|compr[eé]|saldo|cuenta|ingreso|me pagaron|"

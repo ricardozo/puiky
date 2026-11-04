@@ -8,10 +8,12 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
 from app.tenancy import get_tenant_db as get_db
+from app.nlu import memoria
 from app.nlu.agente import reiniciar, responder
 from app.nlu.transcriber import get_transcriber
 from app.schemas.nlu import (
     AccionOut,
+    AnotarRequest,
     InterpretRequest,
     InterpretResponse,
     ReiniciarRequest,
@@ -55,6 +57,12 @@ def reiniciar_conversacion(
 ) -> None:
     """Olvida la memoria de una conversación (empezar «en limpio»)."""
     reiniciar(db, data.conversacion)
+
+
+@router.post("/anotar", status_code=204)
+def anotar(data: AnotarRequest, db: Session = Depends(get_db)) -> None:
+    """Deja constancia en la memoria de algo hecho con un botón del canal."""
+    memoria.anotar(db, data.conversacion, data.usuario, data.asistente)
 
 
 @router.post("/transcribe", response_model=TranscribeResponse)

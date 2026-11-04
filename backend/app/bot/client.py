@@ -70,6 +70,17 @@ class PuikyClient:
             )
             r.raise_for_status()
 
+    async def anotar(
+        self, conversacion: str, usuario: str, asistente: str, tenant_user: str | None = None
+    ) -> None:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
+            r = await c.post(
+                f"{self._base}/nlu/anotar",
+                json={"conversacion": conversacion, "usuario": usuario, "asistente": asistente},
+                headers=self._hdr(tenant_user),
+            )
+            r.raise_for_status()
+
     async def transcribe(
         self, audio: bytes, filename: str = "voz.ogg", tenant_user: str | None = None
     ) -> str:

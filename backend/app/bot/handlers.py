@@ -207,6 +207,18 @@ async def texto(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Ups, tuve un problema procesando eso.")
 
 
+async def _anotar(update: Update, usuario: str, asistente: str, user_id: str) -> None:
+    """Cuenta al agente lo que se hizo con un botón (no rompe si falla)."""
+    try:
+        await _client.anotar(_conversacion(update), usuario, asistente, tenant_user=user_id)
+    except Exception:
+        logger.warning("No pude anotar la acción del botón en la memoria")
+
+
+def _pregunta(q) -> str:
+    return ((q.message.text if q.message else "") or "").strip()[:300]
+
+
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Maneja los botones de confirmación de borrado."""
     q = update.callback_query
@@ -218,6 +230,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if data == "cancel":
         context.chat_data.pop("pending_gasto", None)
         await q.edit_message_text("Cancelado.")
+        await _anotar(update, f"[Botón] Cancelo: {_pregunta(q)}", "Cancelado, no hice nada.", user_id)
         return
     if data == "gasto_ok":
         pendientes = context.chat_data.pop("pending_gasto", [])
@@ -237,6 +250,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                     tenant_user=user_id,
                 )
             await q.edit_message_text("✅ Registrado.")
+            await _anotar(update, f"[Botón] Confirmo: {_pregunta(q)}", "✅ Registrado.", user_id)
         except Exception:
             logger.exception("Error registrando gasto confirmado")
             await q.edit_message_text("No pude registrarlo.")
@@ -246,6 +260,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         try:
             await _client.delete_entity(tipo, entidad_id, tenant_user=user_id)
             await q.edit_message_text("🗑️ Borrado.")
+            await _anotar(update, f"[Botón] Confirmo: {_pregunta(q)}", "🗑️ Borrado.", user_id)
         except Exception:
             logger.exception("Error borrando %s %s", tipo, entidad_id)
             await q.edit_message_text("No pude borrar eso.")

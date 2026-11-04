@@ -36,6 +36,13 @@ class ReiniciarRequest(BaseModel):
     conversacion: str = Field(min_length=1, max_length=120)
 
 
+class AnotarRequest(BaseModel):
+    """Algo que pasó fuera del chat (un botón) y el agente debe saber."""
+    conversacion: str = Field(min_length=1, max_length=120)
+    usuario: str = Field(min_length=1, max_length=500)
+    asistente: str = Field(min_length=1, max_length=500)
+
+
 class TranscribeResponse(BaseModel):
     texto: str
 

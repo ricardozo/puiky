@@ -117,6 +117,16 @@ def guardar_turno(db: Session, conversacion: str, mensajes: list[dict]) -> None:
         logging.getLogger("puiky.agente").exception("No pude guardar la memoria")
 
 
+def anotar(db: Session, conversacion: str, usuario: str, asistente: str) -> None:
+    """Registra en la memoria una acción hecha fuera del chat (p. ej. el botón
+    de confirmar un borrado), para que el agente no la siga dando por pendiente."""
+    guardar_turno(
+        db,
+        conversacion,
+        [{"role": "user", "content": usuario}, {"role": "assistant", "content": asistente}],
+    )
+
+
 def olvidar(db: Session, conversacion: str) -> int:
     """Borra la memoria de una conversación (comando «/nuevo» del bot)."""
     filas = list(

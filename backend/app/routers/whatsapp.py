@@ -194,6 +194,14 @@ async def _responder(wa_id: str, res: dict) -> None:
     )
 
 
+async def _anotar(wa_id: str, usuario: str, asistente: str, user_id: str) -> None:
+    """Cuenta al agente lo que se hizo con un botón (no rompe si falla)."""
+    try:
+        await _client.anotar(f"whatsapp:{wa_id}", usuario, asistente, tenant_user=user_id)
+    except Exception:
+        logger.warning("No pude anotar la acción del botón en la memoria (WA)")
+
+
 async def _procesar_boton(wa_id: str, msg: dict) -> None:
     data = ((msg.get("interactive") or {}).get("button_reply") or {}).get("id", "")
     user_id = _resolver_user_id(wa_id)
@@ -202,6 +210,7 @@ async def _procesar_boton(wa_id: str, msg: dict) -> None:
     if data == "cancel":
         _PENDIENTES_GASTO.pop(wa_id, None)
         await wa_client.send_text(wa_id, "Cancelado.")
+        await _anotar(wa_id, "[Botón] Cancelo la confirmación pendiente.", "Cancelado, no hice nada.", user_id)
         return
     if data == "gasto_ok":
         pendientes = _PENDIENTES_GASTO.pop(wa_id, [])
@@ -221,6 +230,8 @@ async def _procesar_boton(wa_id: str, msg: dict) -> None:
                     tenant_user=user_id,
                 )
             await wa_client.send_text(wa_id, "✅ Registrado.")
+            que = "; ".join(g.get("que", "") for g in pendientes)
+            await _anotar(wa_id, f"[Botón] Confirmo registrar {que}", "✅ Registrado.", user_id)
         except Exception:
             logger.exception("Error registrando gasto confirmado (WA)")
             await wa_client.send_text(wa_id, "No pude registrarlo.")
@@ -230,6 +241,7 @@ async def _procesar_boton(wa_id: str, msg: dict) -> None:
         try:
             await _client.delete_entity(tipo, entidad_id, tenant_user=user_id)
             await wa_client.send_text(wa_id, "🗑️ Borrado.")
+            await _anotar(wa_id, f"[Botón] Confirmo borrar {tipo} ref {entidad_id[:8]}", "🗑️ Borrado.", user_id)
         except Exception:
             logger.exception("Error borrando %s %s (WA)", tipo, entidad_id)
             await wa_client.send_text(wa_id, "No pude borrar eso.")
