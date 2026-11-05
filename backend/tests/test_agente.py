@@ -238,3 +238,23 @@ def test_qwen_crear_producto_se_vuelve_lista() -> None:
 
 def test_limpia_bloques_de_contexto() -> None:
     assert agente._CONTEXTO.sub("", "Listo [ahora: 2026-11-04T11:35-05:00]").strip() == "Listo"
+
+
+def test_atajo_para_la_tarea_detiene_el_cronometro():
+    from app.nlu.atajos import resolver
+
+    for t in ("para la tarea", "Para el pomodoro.", "detén el cronómetro"):
+        a = resolver(t)
+        assert a is not None and a.llamadas[0].name == "parar_tiempo", t
+    assert resolver("para la tarea de mañana agrega leche") is None
+
+
+def test_memoria_notifier_envia_aunque_anotar_falle():
+    import asyncio
+
+    from app.scheduler.notifier import CollectorNotifier, MemoriaNotifier
+
+    inner = CollectorNotifier()
+    # Esquema inexistente: anotar falla, pero el aviso sí sale.
+    asyncio.run(MemoriaNotifier(inner, "no_existe").send(1, "hola"))
+    assert inner.enviados == [(1, "hola")]

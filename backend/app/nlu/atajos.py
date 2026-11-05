@@ -35,7 +35,7 @@ _VER = re.compile(
 )
 _FALTA = re.compile(r"^¿?\s*qu[eé]\s+me\s+falta(?:\s+por\s+comprar)?" + _FIN, re.IGNORECASE)
 _PARAR = re.compile(
-    r"^(?:para|pausa|det[eé]n|frena|stop)\s+(?:el\s+)?(?:cron[oó]metro|tiempo|pomodoro|reloj)" + _FIN,
+    r"^(?:para|pausa|det[eé]n|frena|stop)\s+(?:el\s+|la\s+)?(?:cron[oó]metro|tiempo|pomodoro|reloj|tarea)" + _FIN,
     re.IGNORECASE,
 )
 _VERBO_ITEM = re.compile(

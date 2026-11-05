@@ -117,6 +117,11 @@ def guardar_turno(db: Session, conversacion: str, mensajes: list[dict]) -> None:
         logging.getLogger("puiky.agente").exception("No pude guardar la memoria")
 
 
+# Mensaje «de usuario» con que se guarda un aviso que Puiky mandó por su
+# cuenta (pomodoro, recordatorio): la API exige que el turno empiece por user.
+AVISO = "[Aviso automático de Puiky]"
+
+
 def anotar(db: Session, conversacion: str, usuario: str, asistente: str) -> None:
     """Registra en la memoria una acción hecha fuera del chat (p. ej. el botón
     de confirmar un borrado), para que el agente no la siga dando por pendiente."""

@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.models.users import TelegramLink, User
 from app.scheduler import jobs
-from app.scheduler.notifier import Notifier, TelegramNotifier
+from app.scheduler.notifier import MemoriaNotifier, Notifier, TelegramNotifier
 from app.timeutils import now_local
 
 logging.basicConfig(
@@ -52,6 +52,7 @@ async def tick(notifier: Notifier) -> None:
 
     total_c = total_a = total_m = total_e = total_p = 0
     for schema, chat_ids in tenants:
+        aviso = MemoriaNotifier(notifier, schema)
         with SessionLocal() as db:
             db.execute(text(f'SET search_path TO "{schema}", public'))
             total_c += jobs.generar_recordatorios_vencimientos(
@@ -61,10 +62,10 @@ async def tick(notifier: Notifier) -> None:
                 db, ahora, s.budget_alert_threshold
             )
             total_m += jobs.generar_alertas_mercado(db, ahora)
-            total_p += await jobs.avisar_pomodoros(db, notifier, chat_ids, ahora)
+            total_p += await jobs.avisar_pomodoros(db, aviso, chat_ids, ahora)
             total_e += await jobs.entregar_pendientes(
                 db,
-                notifier,
+                aviso,
                 chat_ids,
                 ahora,
                 s.reminder_realert_hours,
