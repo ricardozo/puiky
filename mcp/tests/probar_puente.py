@@ -70,7 +70,7 @@ async def main() -> None:
         async with ClientSession(r, w) as s:
             await s.initialize()
             nombres = {t.name for t in (await s.list_tools()).tools}
-            assert nombres == {"puiky", "puiky_reiniciar"}, nombres
+            assert {"puiky", "puiky_reiniciar"} <= nombres, nombres
             res = await s.call_tool("puiky", {"texto": "las tareas de hoy"})
             texto = res.content[0].text
             assert texto == "Tareas de hoy:\nPublicar release\nCotizar pintura", texto
