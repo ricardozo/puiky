@@ -13,13 +13,14 @@ cd mcp && uv run python tests/probar_puente.py
 
 ## Activarlo en producción (opt-in)
 
-En el `.env` de la instancia: `MCP_TENANT_USER` (UUID del usuario en `app_user`) y
-`MCP_TOKEN` (`openssl rand -hex 32`). Luego:
+En la carpeta de la instancia, tras `git pull`:
 
 ```bash
-docker compose -p puiky-ricardozo -f docker-compose.prod.yml --profile mcp up -d --build mcp
+bash scripts/activar-mcp.sh ricardozo
 ```
 
-Escucha solo en `127.0.0.1:8100`; Cloudflare Tunnel lo publica por HTTPS.
-Health: `GET /health`. Autenticación actual: `Authorization: Bearer <MCP_TOKEN>`
+Completa `MCP_TENANT_USER` y `MCP_TOKEN` en el `.env`, levanta el puente y comprueba
+que responda. Queda en `https://<tu dominio>/mcp`, publicado por nginx (`web`).
+Health (solo local): `GET 127.0.0.1:8100/health`. Para apagarlo:
+`docker compose -p puiky-<instancia> -f docker-compose.prod.yml --profile mcp stop mcp`. Autenticación actual: `Authorization: Bearer <MCP_TOKEN>`
 (pendiente decidir si Duet exige OAuth).

@@ -92,7 +92,7 @@ services:
 
   # Puente MCP para hablar con Puiky por voz desde Claude Duet. Opt-in: solo
   # arranca con `--profile mcp` (así actualizar-todas.sh no lo levanta en las
-  # demás instancias de la familia). Cloudflare Tunnel enruta a este puerto.
+  # demás instancias de la familia). nginx (`web`) lo publica en /mcp.
   mcp:
     build: ./mcp
     profiles: ["mcp"]
@@ -102,8 +102,10 @@ services:
     environment:
       PUIKY_API_URL: http://app:8000
       SERVICE_TOKEN: ${SERVICE_TOKEN}
-      TENANT_USER: ${MCP_TENANT_USER:?define MCP_TENANT_USER en .env}
-      MCP_TOKEN: ${MCP_TOKEN:?define MCP_TOKEN en .env}
+      # Sin `:?`: compose lo exigiría también a las instancias que no usan el
+      # perfil mcp y no podrían actualizarse. Sin MCP_TOKEN, el puente rechaza todo.
+      TENANT_USER: ${MCP_TENANT_USER:-}
+      MCP_TOKEN: ${MCP_TOKEN:-}
       CONVERSACION: ${MCP_CONVERSACION:-duet:ricardozo}
     ports:
       - "127.0.0.1:${MCP_PORT:-8100}:8100"
